@@ -146,10 +146,9 @@ struct Scope {
             else if (flag == L"--allow-app" && !fixed())
                 app = value;
             else if (flag == L"--allow-window" && !fixed()) {
-                const auto valueId =
-                    value.size() <= 10 && value.find_first_not_of(L"0123456789") == value.npos
-                        ? std::stoull(value)
-                        : 0;
+                const auto valueId = value.find_first_not_of(L"0123456789") == value.npos
+                                         ? _wcstoui64(value.c_str(), nullptr, 10)
+                                         : 0;
                 if (!valueId || valueId > UINT32_MAX)
                     throw std::invalid_argument("expected a positive 32-bit --allow-window ID");
                 id = static_cast<uint32_t>(valueId);
@@ -220,9 +219,7 @@ Settings options(const Json &args, bool once, const Scope &scope) {
                 auto r = item.GetObject();
                 Blur b{r.GetNamedNumber(L"x"), r.GetNamedNumber(L"y"), r.GetNamedNumber(L"w"),
                        r.GetNamedNumber(L"h")};
-                if (r.Size() != 4 || !(b.x >= 0 && b.y >= 0 && b.w > 0 && b.h > 0 && b.x < 1 && b.y < 1 &&
-                                       b.x + b.w <= 1 && b.y + b.h <= 1))
-                    throw std::runtime_error("Invalid blur rectangle.");
+                if (r.Size() != 4 || !b.valid()) throw std::runtime_error("Invalid blur rectangle.");
                 s.blur.push_back(b);
             }
         } catch (const winrt::hresult_error &) {
@@ -286,14 +283,14 @@ struct Server {
 
     ~Server() {
         if (worker.valid()) {
-            control->stop = true;
+            control->stop.request();
             worker.wait();
         }
     }
 
     Json finish() {
         if (worker.valid()) {
-            control->stop = true;
+            control->stop.request();
             auto result = Json::Parse(worker.get());
             if (control->started) {
                 result.SetNamedValue(L"recording_id", str(recordingId));
@@ -320,7 +317,7 @@ struct Server {
         control = std::make_unique<Control>();
         worker = std::async(std::launch::async, take, s, std::ref(*control));
         while (!control->started && worker.wait_for(5ms) != std::future_status::ready) {
-            if (interrupted) control->stop = true;
+            if (interrupted) control->stop.request();
         }
         if (!control->started) return finish();
         completed = nullptr;
@@ -357,6 +354,8 @@ struct Server {
             bool click = name == L"click_cue";
             {
                 std::lock_guard guard(control->lock);
+                if (!control->acceptingCues || control->stop || interrupted)
+                    return problem(L"No more frames can accept cues.");
                 if (control->cues.size() >= 1024) return problem(L"Too many pending cues.");
                 control->cues.push_back({x, y, click});
             }

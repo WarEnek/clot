@@ -15,7 +15,7 @@ static double since(Clock::time_point origin) {
 static INT_PTR CALLBACK stopButton(HWND dlg, UINT msg, WPARAM key, LPARAM data) {
     if (msg == WM_INITDIALOG) SetWindowLongPtrW(dlg, DWLP_USER, data);
     if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD(key) == IDOK)) {
-        reinterpret_cast<Control *>(GetWindowLongPtrW(dlg, DWLP_USER))->stop = true;
+        reinterpret_cast<Control *>(GetWindowLongPtrW(dlg, DWLP_USER))->stop.request();
         return TRUE;
     }
     return FALSE;
@@ -164,11 +164,11 @@ Json record(Settings s, Control &control) {
     int frames = 0, fresh = 0, captured = 1, late = 0;
     double lastSource = 0, maxGap = 0, lastCheck = -1;
     double firstEncoded = 0, lastEncoded = 0;
-    auto start = Clock::now();
-    if (audio) audio->start();
+    auto start = audio ? audio->start() : Clock::now();
 
     while (!interrupted && !control.stop) {
         indicator->pump();
+        if (interrupted || control.stop) break;
         double t = frames * dt, elapsed = since(start);
         if (elapsed - lastCheck >= .1) {
             lastCheck = elapsed;
@@ -223,6 +223,9 @@ Json record(Settings s, Control &control) {
             if (s.pointer) cam.cue(t, x, y, click);
         } else if (s.agent) {
             std::lock_guard<std::mutex> guard(control.lock);
+            // Close admission under the same lock that consumes the last
+            // batch. The writer can stay open for a whole frame afterwards.
+            control.acceptingCues = !limit || frames + 1 < limit;
             for (auto cue : control.cues)
                 cam.cue(t, cue.x, cue.y, cue.click);
             control.cues.clear();
@@ -241,7 +244,8 @@ Json record(Settings s, Control &control) {
         if (audio) movie.sound(*audio, std::llround(t * 48000) - 4800);
     }
 
-    auto stopped = Clock::now();
+    control.stop.request();
+    auto stopped = std::min(control.stop.at.load(), interrupted.at.load());
     if (!frames) throw std::runtime_error(warning.empty() ? "Cancelled before first frame." : warning);
     Json result;
     auto num = [&](auto key, double value) {
@@ -251,8 +255,12 @@ Json record(Settings s, Control &control) {
         result.SetNamedValue(key, JsonValue::CreateStringValue(value));
     };
     if (audio) {
-        if (warning.empty() && !control.stop && !interrupted) Sleep(30);
-        movie.sound(*audio, std::llround(frames * dt * 48000));
+        using Samples = std::chrono::duration<int64_t, std::ratio<1, 48000>>;
+        auto end = std::llround(frames * dt * 48000);
+        auto cutoff = std::chrono::duration_cast<Samples>(stopped - start).count();
+        if (cutoff >= end) Sleep(30); // allow the last WASAPI packet to arrive
+        audio->stopAt(std::min(cutoff, end));
+        movie.sound(*audio, end);
         Json counts;
         if (s.audio != L"mic")
             counts.SetNamedValue(L"system", JsonValue::CreateNumberValue(double(audio->systemFrames())));

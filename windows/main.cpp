@@ -14,11 +14,11 @@ using winrt::to_string;
 using winrt::Windows::Data::Json::JsonArray;
 using winrt::Windows::Data::Json::JsonValue;
 
-std::atomic<bool> interrupted{false};
+StopSignal interrupted;
 
 static BOOL WINAPI ctrl(DWORD event) {
     if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) return FALSE;
-    interrupted = true;
+    interrupted.request();
     return TRUE;
 }
 
@@ -39,10 +39,12 @@ static constexpr auto help = "clot " CLOT_VERSION R"( for Windows 10/11 x64
   --codec NAME      h264 (default) or hevc
   --theme NAME      blood (default), minimal or macos
   --blur x,y,w,h    Fractions of source bounds, repeat up to 8 times
-  --no-pointer      Hide pointer, click ring and zoom
+  --no-pointer      Hide pointer, click ring and zoom (record only)
   --audio [MODE]    none (default), system (bare --audio), mic or both
   --mic             Same as --audio=mic
   --json            Machine-readable results
+  -V, --version     Print the version
+  -h, --help        Show this help
 
   mcp [--allow-window ID | --allow-app NAME] [--output-dir DIR]
 )";
@@ -139,23 +141,24 @@ static Blur rectangle(const std::wstring &s) {
     Blur b{};
     for (auto v : {&b.x, &b.y, &b.w, &b.h}) {
         if (!std::getline(stream, item, L',')) throw std::invalid_argument(error);
+        item.erase(item.find_last_not_of(L" \t\r\n") + 1);
         *v = number(item, error);
     }
-    if (!stream.eof() || b.x < 0 || b.y < 0 || b.w <= 0 || b.h <= 0 || b.x >= 1 || b.y >= 1 ||
-        b.x + b.w > 1 || b.y + b.h > 1)
-        throw std::invalid_argument(error);
+    if (!stream.eof() || !b.valid()) throw std::invalid_argument(error);
     return b;
 }
 
 static int execute(std::vector<std::wstring> args, bool &json, bool interactive) {
-    if (args.empty()) args.push_back(L"record");
-    std::wstring command = args.front();
-    if (command == L"--version") {
-        puts("clot " CLOT_VERSION);
+    if (interactive) args.push_back(L"record");
+    if (args.empty() || args.front() == L"help" ||
+        std::find(args.begin(), args.end(), L"--help") != args.end() ||
+        std::find(args.begin(), args.end(), L"-h") != args.end()) {
+        puts(help);
         return 0;
     }
-    if (command == L"--help" || command == L"help" || command == L"-h") {
-        puts(help);
+    std::wstring command = args.front();
+    if (command == L"--version" || command == L"-V") {
+        puts("clot " CLOT_VERSION);
         return 0;
     }
     if (command == L"mcp") return runMcp({args.begin() + 1, args.end()});
@@ -164,7 +167,7 @@ static int execute(std::vector<std::wstring> args, bool &json, bool interactive)
     if (s.demo) s.duration = 10;
     bool movie = command == L"record" || s.demo;
     if (!movie && command != L"doctor" && command != L"windows")
-        throw std::invalid_argument("Unknown command. Run clot --help.");
+        throw std::invalid_argument("Unknown command.");
     std::set<std::wstring> seen;
     std::wstring query;
     for (size_t i = 1; i < args.size(); ++i) {
@@ -185,7 +188,7 @@ static int execute(std::vector<std::wstring> args, bool &json, bool interactive)
             query = value();
         else if (!s.demo && opt == L"--display")
             s.display = true;
-        else if (opt == L"--no-pointer")
+        else if (!s.demo && opt == L"--no-pointer")
             s.pointer = false;
         else if (opt == L"--theme")
             s.theme = value();
@@ -198,9 +201,9 @@ static int execute(std::vector<std::wstring> args, bool &json, bool interactive)
             if (s.out.filename().empty()) throw std::invalid_argument("--out needs a filename.");
         } else if (opt == L"--fps") {
             auto n = value();
-            if (n.size() > 2 || n.find_first_not_of(L"0123456789") != n.npos ||
-                (s.fps = _wtoi(n.c_str())) < 1 || s.fps > 60)
-                throw std::invalid_argument("Expected 1-60 for --fps.");
+            auto fps = n.find_first_not_of(L"0123456789") == n.npos ? wcstoul(n.c_str(), nullptr, 10) : 0;
+            if (fps < 1 || fps > 60) throw std::invalid_argument("Expected 1-60 for --fps.");
+            s.fps = int(fps);
         } else if (opt == L"--duration") {
             s.duration = number(value(), "Invalid --duration.");
             if (s.duration < .1 || s.duration > 86400)
@@ -259,7 +262,12 @@ int wmain(int argc, wchar_t **argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     SetConsoleCtrlHandler(ctrl, TRUE);
     _setmode(_fileno(stdout), _O_BINARY);
-    bool json = false, interactive = argc == 1;
+    // Double-clicking in Explorer starts a new console. A bare command in
+    // an existing shell or with redirected output prints help like Blood.
+    DWORD processes[2], mode;
+    bool interactive = argc == 1 && GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode) &&
+                       GetConsoleProcessList(processes, 2) == 1;
+    bool json = false;
     winrt::init_apartment();
     int code = 1;
     auto error = [&](std::wstring message) {
@@ -277,7 +285,7 @@ int wmain(int argc, wchar_t **argv) {
         winrt::check_hresult(init);
         code = execute({argv + 1, argv + argc}, json, interactive);
     } catch (const std::invalid_argument &e) {
-        fprintf(stderr, "clot: %s\n", e.what());
+        fprintf(stderr, "clot: %s\nRun clot --help for usage.\n", e.what());
         code = 2;
     } catch (const winrt::hresult_error &e) {
         wchar_t hex[32];

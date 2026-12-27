@@ -24,9 +24,15 @@ def find_dialog(process, root, control, previous=None, timeout=12):
     def collect(hwnd, _):
         pid = wt.DWORD()
         user.GetWindowThreadProcessId(hwnd, ct.byref(pid))
-        if (pid.value == process.pid and hwnd != previous and user.IsWindowVisible(hwnd)
-                and (control is None or user.GetDlgItem(hwnd, control))):
-            matches.append(hwnd)
+        if pid.value == process.pid and hwnd != previous and user.IsWindowVisible(hwnd):
+            if control:
+                if user.GetDlgItem(hwnd, control):
+                    matches.append(hwnd)
+            else:
+                title = ct.create_unicode_buffer(64)
+                user.GetWindowTextW(hwnd, title, len(title))
+                if title.value == "clot · MP4":
+                    matches.append(hwnd)
         return True
 
     end = time.monotonic() + timeout
@@ -48,7 +54,7 @@ def main():
     root.update()
     exe = Path(__file__).resolve().parents[2] / "dist/clot.exe"
     with tempfile.TemporaryDirectory(prefix="clot-picker-") as folder:
-        process = subprocess.Popen([exe], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        process = subprocess.Popen([exe], cwd=folder, creationflags=subprocess.CREATE_NEW_CONSOLE)
         try:
             picker = find_dialog(process, root, 103)
             items = user.GetDlgItem(picker, 103)
@@ -60,6 +66,8 @@ def main():
                     assert hit is None
                     hit = i
             assert hit is not None, "Missing test window"
+            hwnd = ct.c_uint32(user.GetAncestor(root.winfo_id(), 2)).value
+            assert user.SendMessageW(items, 0x199, hit, 0) == hwnd  # LB_GETITEMDATA
             assert user.SendMessageW(items, 0x186, hit, 0) == hit  # LB_SETCURSEL
             user.SendMessageW(picker, 0x111, 103 | (1 << 16), items)  # LBN_SELCHANGE
             user.SendMessageW(user.GetDlgItem(picker, 1), 0xF5, 0, 0)  # BM_CLICK
@@ -69,12 +77,11 @@ def main():
                 root.update()
                 time.sleep(.03)
             user.SendMessageW(user.GetDlgItem(stop, 1), 0xF5, 0, 0)
-            saved = find_dialog(process, root, None, stop)
+            saved = find_dialog(process, root, None)
             assert saved != stop
             user.SendMessageW(saved, 0x10, 0, 0)  # WM_CLOSE
-            out, err = process.communicate(timeout=5)
-            assert process.returncode == 0, (out, err)
-            path = Path(out.decode().strip())
+            assert process.wait(timeout=5) == 0
+            path, = Path(folder).glob("clot-*.mp4")
             assert path.parent.samefile(folder) and path.stat().st_size > 0
             n = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
                                          "-show_entries", "stream=nb_frames", "-of", "csv=p=0", path])

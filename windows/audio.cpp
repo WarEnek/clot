@@ -137,7 +137,7 @@ struct Audio::Impl {
     };
     std::vector<Frame> ring = std::vector<Frame>(capacity);
     Source sources[2];
-    int64_t origin = 0, written = 0;
+    int64_t origin = 0, written = 0, cutoff = INT64_MAX;
     std::mutex mutex;
     std::thread worker;
     HANDLE stop = nullptr;
@@ -228,18 +228,27 @@ Audio::Audio(const std::wstring &mode, DWORD processId) : impl(std::make_unique<
 
 Audio::~Audio() = default;
 
-void Audio::start() {
+std::chrono::steady_clock::time_point Audio::start() {
     impl->origin = now();
+    const auto start = std::chrono::steady_clock::now();
     for (auto &source : impl->sources)
         if (source.client) check(source.client->Start(), "Cannot start audio capture");
     impl->worker = std::thread(&Impl::run, impl.get());
+    return start;
+}
+
+void Audio::stopAt(int64_t frame) {
+    impl->cutoff = frame;
+    SetEvent(impl->stop);
 }
 
 void Audio::read(int frames, int16_t *stereo) {
     std::lock_guard<std::mutex> lock(impl->mutex);
     auto &sources = impl->sources;
     const int divisor = sources[0].client && sources[1].client ? 20 : 10;
-    for (int i = 0; i < frames; ++i) {
+    int real = int(std::clamp<int64_t>(impl->cutoff - impl->written, 0, frames));
+    std::fill(stereo + 2 * real, stereo + 2 * frames, 0);
+    for (int i = 0; i < real; ++i) {
         auto &frame = impl->ring[impl->written++ % capacity];
         stereo[2 * i] = static_cast<int16_t>(frame.left * 9 / divisor);
         stereo[2 * i + 1] = static_cast<int16_t>(frame.right * 9 / divisor);

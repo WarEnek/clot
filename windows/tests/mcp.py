@@ -1,10 +1,12 @@
 """Check MCP authorization and stdio against a local, test-owned Tk window."""
 import argparse
+from array import array
 import json
 import multiprocessing as mp
 from pathlib import Path
 import queue
 import runpy
+import subprocess
 import sys
 import tempfile
 import threading
@@ -43,7 +45,39 @@ class Client(common.Client):
         assert self.responses.get(timeout=2) is None, "unexpected response at shutdown"
 
 
-def check(binary, folder, hwnd):
+def tone_fixture(ready, stop):
+    """Keep playing in the selected process throughout the writer's drain."""
+    import winsound
+
+    with tempfile.TemporaryDirectory() as folder:
+        tone = Path(folder) / "tone.wav"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=frequency=997:sample_rate=48000:duration=1", "-af", "volume=0.03", tone],
+                       check=True)
+        winsound.PlaySound(str(tone), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP)
+        try:
+            fixture(ready, stop)
+        finally:
+            winsound.PlaySound(None, 0)
+
+
+def check_audio(c, hwnd):
+    c.call("start_recording", {"window_id": hwnd, "fps": 1, "audio": "system"})
+    time.sleep(.3)
+    take = c.call("stop_recording")
+    assert take["frames"] == 1, take
+    cutoff = int(take["record_s"] * 48000)
+    assert 0 < take["audio_frames"]["system"] <= cutoff, take
+    pcm = array("h", subprocess.check_output(["ffmpeg", "-v", "error", "-i", take["path"],
+                "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"]))
+    # Leave room for AAC priming and overlap around the cut.
+    assert max(map(abs, pcm[:cutoff])) > 10, "missing test tone"
+    assert cutoff + 4096 < 48000 <= len(pcm), take
+    assert max(map(abs, pcm[cutoff + 4096:])) <= 1, "missing silent tail"
+    print(f"Verified 1 fps audio stop at {cutoff} samples and silence through the end of the frame.")
+
+
+def check(binary, folder, hwnd, audio):
     common.BIN = binary
     options = ["--output-dir", folder]
     with Client(*options) as c:
@@ -71,14 +105,24 @@ def check(binary, folder, hwnd):
         start = c.call("start_recording", {"window_id": hwnd, "out": "window.mp4"})
         assert start["window_id"] == hwnd
         assert not Path(start["path"]).exists()
-        c.call("move_cursor", {"x": .1, "y": .2})
-        c.call("click_cue", {"x": .4, "y": .6})
+        assert c.call("move_cursor", {"x": .1, "y": .2})["clicks"] == 0
+        assert c.call("click_cue", {"x": .4, "y": .6})["clicks"] == 1
         time.sleep(.35)
         take = c.call("stop_recording")
         assert take == c.call("stop_recording")
         assert take["recording_id"] == start["recording_id"]
         assert take["clicks"] == 1 and take["pointer_frames"] > 0
         assert Path(take["path"]).stat().st_size == take["bytes"] > 0
+
+        # start_recording returns after frame 1. At 1 fps the writer is still
+        # open, but a one-second take has no second frame to carry a cue.
+        c.call("start_recording", {"window_id": hwnd, "duration": 1, "fps": 1})
+        for cue in ("click_cue", "move_cursor"):
+            c.call(cue, {"x": .25, "y": .75}, fail=True)
+        last = c.call("stop_recording")
+        assert last["frames"] == 1 and last["clicks"] == last["pointer_frames"] == 0
+        if audio:
+            check_audio(c, hwnd)
 
         key = c.request("tools/call", {"name": "record_demo",
                         "arguments": {"window_id": hwnd, "duration": 2, "fps": 24}})
@@ -113,7 +157,7 @@ def check(binary, folder, hwnd):
         assert Path(take["requested_path"]).samefile(collision)
         recovered = Path(take["path"])
         assert recovered.parent.samefile(folder) and recovered.stat().st_size == take["bytes"] > 0
-    print("Verified MCP scopes, filename checks, cues, retry, timed take, cancellation, EOF and collision recovery.")
+    print("Verified MCP scopes, filename checks, cues, 1 fps cutoff, retry, timed take, cancellation, EOF and recovery.")
 
 
 if __name__ == "__main__":
@@ -121,24 +165,36 @@ if __name__ == "__main__":
     parser.add_argument("--bin", type=Path, default=ROOT / "dist/clot.exe")
     parser.add_argument("--protocol", action="store_true",
                         help="Run the upstream CLI and MCP protocol suite without opening windows")
+    parser.add_argument("--audio", action="store_true", help="Also test early stop with a quiet tone")
     args = parser.parse_args()
     if args.protocol:
         common.BIN = args.bin.resolve()
         common.Client = Client
         with tempfile.TemporaryDirectory(prefix="clot protocol ") as folder:
             common.BUILD = Path(folder)
+            version = common.run(common.BIN, "--version").stdout
+            assert common.run(common.BIN, "-V").stdout == version
+            help_text = common.run(common.BIN, "--help").stdout
+            for flags in [[], ["help"], ["record", "--help"], ["mcp", "-h"], ["-V", "--help"]]:
+                assert common.run(common.BIN, *flags, timeout=5).stdout == help_text
+            occupied = Path(folder) / "existing.mp4"
+            occupied.touch()
+            for flags in [["demo", "--no-pointer"], ["record", "--blur", ".5,0,1e-10,1"]]:
+                result = common.run(common.BIN, *flags, "--out", occupied, check=False, timeout=5)
+                assert result.returncode == 2, result
+            print("Verified CLI version, help, option scope and blur precision.")
             runpy.run_path(str(ROOT / "tests/protocol.py"))
         sys.exit()
     reader, writer = mp.Pipe(duplex=False)
     stop = mp.Event()
-    proc = mp.Process(target=fixture, args=(writer, stop))
+    proc = mp.Process(target=tone_fixture if args.audio else fixture, args=(writer, stop))
     proc.start()
     try:
         assert reader.poll(10), "test window did not open"
         hwnd = reader.recv()
         assert hwnd and proc.is_alive()
         with tempfile.TemporaryDirectory(prefix="clot MCP ") as folder:
-            check(args.bin.resolve(), Path(folder), hwnd)
+            check(args.bin.resolve(), Path(folder), hwnd, args.audio)
     finally:
         stop.set()
         proc.join(3)

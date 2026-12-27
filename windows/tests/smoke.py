@@ -85,7 +85,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="clot test ") as folder:
             path = Path(folder) / "окно 1.mp4"
             cmd = (args.bin.resolve(), "record", "--window", str(hwnd), "--duration", "1",
-                   "--fps", "24", "--no-pointer", "--blur", "0,0,0.5,1", "--out", path, "--json")
+                   "--fps", "024", "--no-pointer", "--blur", "0, 0 , 0.5, 1 ", "--out", path, "--json")
             take = json.loads(run(*cmd))
             assert take["frames"] == 24 and take["pointer_frames"] == take["clicks"] == 0, take
             assert take["window_id"] == hwnd and os.path.samefile(take["path"], path), take

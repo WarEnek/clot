@@ -133,9 +133,18 @@ static INT_PTR CALLBACK picker(HWND dialog, UINT msg, WPARAM key, LPARAM data) {
         SetDlgItemTextW(dialog, IDOK,
                         choices.agent ? (ru ? L"Разрешить" : L"Allow") : (ru ? L"Запись" : L"Record"));
         if (ru) SetDlgItemTextW(dialog, IDCANCEL, L"Отмена");
+        HWND list = GetDlgItem(dialog, 103);
+        if (!list) {
+            EndDialog(dialog, -2);
+            return TRUE;
+        }
         for (const auto &w : choices.windows) {
             std::wstring label = w.app + L"   ·   " + w.title;
-            SendDlgItemMessageW(dialog, 103, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            auto row = SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            if (row < 0 || SendMessageW(list, LB_SETITEMDATA, row, w.id) == LB_ERR) {
+                EndDialog(dialog, -2);
+                return TRUE;
+            }
         }
         EnableWindow(GetDlgItem(dialog, IDOK), FALSE);
         SetTimer(dialog, 1, 100, nullptr);
@@ -150,7 +159,7 @@ static INT_PTR CALLBACK picker(HWND dialog, UINT msg, WPARAM key, LPARAM data) {
         int index = int(SendDlgItemMessageW(dialog, 103, LB_GETCURSEL, 0, 0));
         if (LOWORD(key) == 103) EnableWindow(GetDlgItem(dialog, IDOK), index >= 0);
         if (index >= 0 && (LOWORD(key) == IDOK || (LOWORD(key) == 103 && HIWORD(key) == LBN_DBLCLK)))
-            EndDialog(dialog, index + 1);
+            EndDialog(dialog, SendDlgItemMessageW(dialog, 103, LB_GETITEMDATA, index, 0));
         return TRUE;
     }
     return FALSE;
@@ -162,6 +171,8 @@ Window pickWindow(bool agent) {
     Choices choices{windows, agent};
     auto pick = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101), nullptr, picker,
                                 reinterpret_cast<LPARAM>(&choices));
-    if (pick <= 0) throw std::runtime_error("Window selection cancelled.");
-    return windows.at(pick - 1);
+    if (!pick) throw std::runtime_error("Window selection cancelled.");
+    for (const auto &w : windows)
+        if (pick == w.id) return w;
+    throw std::runtime_error("Could not load the window selection.");
 }
