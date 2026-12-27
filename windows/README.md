@@ -1,11 +1,5 @@
 # Record a window on Windows
 
-For releases that include Windows assets, download `clot-windows-x64.zip`
-and `clot-windows-x64.zip.sha256` from the same GitHub release. Compare
-`(Get-FileHash .\clot-windows-x64.zip -Algorithm SHA256).Hash` with the
-first field in the checksum file, then extract the ZIP and run `clot.exe`.
-The executable is unsigned.
-
 ## Build from source
 
 Build from the repository root in PowerShell with Visual Studio 2022,
@@ -23,9 +17,10 @@ uses Windows Graphics Capture, Direct3D 11 and Media Foundation. It needs
 an unlocked desktop, Windows 10 version 2004 or later and a D3D11 GPU.
 The available encoders depend on Windows and the installed driver.
 
-Double-click `clot.exe` or run `clot record` to choose one window. Click
-**Stop clot** or press **Ctrl+C** to save the MP4. Covering the window is
-fine. Closing or minimizing it ends the take. The default is silent
+Run `clot` in a terminal for help. Double-click `clot.exe` or run
+`clot record` to choose one window. Click **Stop clot** or press **Ctrl+C**
+to save the MP4. Covering the window is fine. Closing or minimizing it
+ends the take. The default is silent
 1080p60 H.264. The [recording options](../README.md#record) also apply here.
 
 ```powershell
@@ -73,25 +68,18 @@ Agent cues affect the movie and send no desktop input.
 Connect only trusted clients. A client can request microphone audio even
 for the built-in demo if Windows permits microphone access for desktop apps.
 
-## Releases
-
-Publishing a GitHub release triggers the Windows x64 workflow. It checks
-out the release commit, builds the executable, checks its version against
-the tag (`vX.Y.Z` or `X.Y.Z`) and tests the extracted ZIP. A separate job
-uploads the ZIP and its SHA-256 file to that release using GitHub's built-in
-token. It leaves the macOS assets and SHA256SUMS alone.
-
-Use a normal GitHub release publication with mutable assets. A release
-created by another workflow using its default GITHUB_TOKEN does not trigger
-a second workflow. Pushes, pull requests and manual test runs only produce
-Actions artifacts. To reproduce the packaging step locally after building,
-run `python windows/package.py` with Python 3.9 or newer.
-
 ## Tests
+
+The Windows x64 workflow builds the unsigned executable, runs CLI and MCP
+tests against the extracted ZIP and saves the ZIP and its SHA-256 checksum
+as an Actions artifact. Run `python windows/package.py` after building to
+repeat the packaging and protocol checks locally.
 
 Use Python 3 with Tk and put ffmpeg and ffprobe on PATH for the media
 checks. The first command runs the upstream protocol tests with a Windows
 pipe reader. The others open disposable windows on an unlocked desktop.
+Add `--audio` to the last command to test early stop at 1 fps. This plays
+a quiet tone in the test window and requires WASAPI process loopback.
 
 ```powershell
 python -B windows\tests\mcp.py --protocol

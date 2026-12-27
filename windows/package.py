@@ -1,5 +1,4 @@
 """Package the Windows build and run the protocol suite against the extracted executable."""
-import argparse
 import hashlib
 from pathlib import Path
 import subprocess
@@ -12,9 +11,6 @@ DIST = ROOT / "dist"
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tag", help="require the executable to match this release tag")
-    args = parser.parse_args()
     target = DIST / "clot-windows-x64.zip"
     with tempfile.TemporaryDirectory(dir=DIST) as folder:
         stage = Path(folder)
@@ -27,8 +23,6 @@ def main():
         binary = stage / "clot.exe"
         version = subprocess.check_output([binary, "--version"], text=True).strip()
         print(version, flush=True)
-        if args.tag is not None and args.tag not in (version.removeprefix("clot "), version.replace("clot ", "v")):
-            raise SystemExit(f"Refusing to upload {version} to {args.tag}")
         subprocess.run([sys.executable, "-B", ROOT / "windows/tests/mcp.py",
                         "--protocol", "--bin", binary], cwd=stage, check=True)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
