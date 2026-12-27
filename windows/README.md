@@ -1,4 +1,12 @@
-# Record a Windows window
+# Record a window on Windows
+
+For releases that include Windows assets, download `clot-windows-x64.zip`
+and `clot-windows-x64.zip.sha256` from the same GitHub release. Compare
+`(Get-FileHash .\clot-windows-x64.zip -Algorithm SHA256).Hash` with the
+first field in the checksum file, then extract the ZIP and run `clot.exe`.
+The executable is unsigned.
+
+## Build from source
 
 Build from the repository root in PowerShell with Visual Studio 2022,
 Desktop development with C++ and a Windows SDK. I used SDK 10.0.26100.0.
@@ -64,6 +72,20 @@ Agent cues affect the movie and send no desktop input.
 
 Connect only trusted clients. A client can request microphone audio even
 for the built-in demo if Windows permits microphone access for desktop apps.
+
+## Releases
+
+Publishing a GitHub release triggers the Windows x64 workflow. It checks
+out the release commit, builds the executable, checks its version against
+the tag (`vX.Y.Z` or `X.Y.Z`) and tests the extracted ZIP. A separate job
+uploads the ZIP and its SHA-256 file to that release using GitHub's built-in
+token. It leaves the macOS assets and SHA256SUMS alone.
+
+Use a normal GitHub release publication with mutable assets. A release
+created by another workflow using its default GITHUB_TOKEN does not trigger
+a second workflow. Pushes, pull requests and manual test runs only produce
+Actions artifacts. To reproduce the packaging step locally after building,
+run `python windows/package.py` with Python 3.9 or newer.
 
 ## Tests
 

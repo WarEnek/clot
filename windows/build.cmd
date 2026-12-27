@@ -17,9 +17,10 @@ if /i not "%VSCMD_ARG_TGT_ARCH%" == "x64" (
 )
 if not exist .build\win mkdir .build\win
 if not exist dist mkdir dist
+powershell.exe -NoProfile -NonInteractive -File windows\version.ps1 || exit /b 1
 for %%s in (reduce4 gaussian composite nv12) do (
     fxc /nologo /O3 /T cs_5_0 /E %%s /Vn shader_%%s /Fh .build\win\%%s.h windows\composite.hlsl || exit /b 1
 )
-rc /nologo /fo .build\win\clot.res windows\clot.rc || exit /b 1
+rc /nologo /i .build\win /fo .build\win\clot.res windows\clot.rc || exit /b 1
 cl /nologo /std:c++17 /utf-8 /O2 /EHsc /MT /permissive- /W3 /MP /DNOMINMAX /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /I.build\win /Fo.build\win\ /Fe:dist\clot.exe windows\*.cpp .build\win\clot.res /link /incremental:no /opt:ref /opt:icf windowsapp.lib user32.lib gdi32.lib ole32.lib dwmapi.lib d3d11.lib mfreadwrite.lib mf.lib mfplat.lib mfuuid.lib winmm.lib
 exit /b %errorlevel%

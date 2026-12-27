@@ -1,4 +1,5 @@
 #include "clot.h"
+#include "clot_version.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -373,8 +374,8 @@ struct Server {
             auto version = params.GetNamedString(L"protocolVersion", L"");
             if (version != L"2024-11-05" && version != L"2025-03-26" && version != L"2025-06-18")
                 version = L"2025-11-25";
-            auto info = Json::Parse(
-                LR"({"capabilities":{"tools":{}},"serverInfo":{"name":"clot","version":"0.3.0"}})");
+            auto info = Json::Parse(LR"({"capabilities":{"tools":{}},"serverInfo":{"name":"clot"}})");
+            info.GetNamedObject(L"serverInfo").SetNamedValue(L"version", str(CLOT_VERSION_W));
             info.SetNamedValue(L"protocolVersion", str(version));
             return reply(id, info);
         }

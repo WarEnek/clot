@@ -1,4 +1,5 @@
 #include "movie.h"
+#include "clot_version.h"
 #include <mfapi.h>
 #include <algorithm>
 #include <cstdio>
@@ -21,7 +22,7 @@ static BOOL WINAPI ctrl(DWORD event) {
     return TRUE;
 }
 
-static constexpr auto help = R"(clot 0.3.0 for Windows 10/11 x64
+static constexpr auto help = "clot " CLOT_VERSION R"( for Windows 10/11 x64
 
   clot doctor                     Check capture, codecs and audio devices
   clot windows                    List visible windows with numeric IDs
@@ -150,7 +151,7 @@ static int execute(std::vector<std::wstring> args, bool &json, bool interactive)
     if (args.empty()) args.push_back(L"record");
     std::wstring command = args.front();
     if (command == L"--version") {
-        puts("clot 0.3.0");
+        puts("clot " CLOT_VERSION);
         return 0;
     }
     if (command == L"--help" || command == L"help" || command == L"-h") {
