@@ -1,5 +1,6 @@
 """Local-only process helpers shared by protocol, capture and benchmark tests."""
 import json
+import re
 import sys
 from pathlib import Path
 import select
@@ -7,6 +8,7 @@ import subprocess as sp
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION, = re.findall(r'(?m)^\s*version:\s*"([^"]+)"', (ROOT / "src/package.blood").read_text(encoding="utf-8"))
 BIN = ROOT / "dist/clot"
 BUILD = ROOT / ".build"
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -54,7 +56,7 @@ class Client:
         r = self.rpc("initialize", dict(protocolVersion="2025-11-25", capabilities={},
                                          clientInfo=dict(name="clot-test", version="1")))
         assert r["result"]["protocolVersion"] == "2025-11-25"
-        assert r["result"]["serverInfo"] == dict(name="clot", version="0.3.0")
+        assert r["result"]["serverInfo"] == dict(name="clot", version=VERSION)
         self.send(dict(jsonrpc="2.0", method="notifications/initialized"))
 
     @staticmethod

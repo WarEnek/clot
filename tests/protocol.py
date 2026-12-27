@@ -2,9 +2,9 @@
 from pathlib import Path
 import json
 import tempfile
-from common import BIN, BUILD, Client, run
+from common import BIN, BUILD, VERSION, Client, run
 
-assert run(BIN, "--version").stdout == b"clot 0.3.0\n"
+assert run(BIN, "--version").stdout == f"clot {VERSION}\n".encode()
 help_text = run(BIN, "--help").stdout
 assert b"clot record" in help_text and b"--blur x,y,w,h" in help_text
 for args in (["bad"], ["demo", "--audio="], ["demo", "--audio=invalid"], ["mcp", "--audio"],
