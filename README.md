@@ -16,6 +16,8 @@ A native screen studio for humans and coding agents.</p>
 
 ## Quickstart
 
+On Windows x64, [build and run clot from source](windows/README.md).
+
 [clot v0.3.0](https://github.com/isthisben/clot/releases/tag/v0.3.0) adds
 [fixed blur regions](#blur-part-of-a-window) that follow click zooms.
 [Audio](#record-sound) stays off by default.
