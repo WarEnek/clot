@@ -368,6 +368,15 @@ plus the installer’s `.sha256` file and `dist/SHA256SUMS`. The ad hoc
 signed build targets macOS 15.0. Developer ID signing, notarization and Gatekeeper behavior on
 a clean Mac are separate distribution checks.
 
+For tags with the Windows port, publishing a GitHub release or prerelease
+runs the [Windows release workflow](.github/workflows/windows-release.yml).
+It tests the unsigned x64 build and attaches `clot-windows-x64.zip` and
+`clot-windows-x64.zip.sha256` to that release. The tag must match
+`clot --version` (`vX.Y.Z` or `X.Y.Z`) and the release must allow new assets.
+Releases created by another workflow with its default
+[`GITHUB_TOKEN`](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+do not trigger this workflow.
+
 ## License
 
 [MIT](LICENSE). See [third-party notices](licenses/) for the Blood runtime,
